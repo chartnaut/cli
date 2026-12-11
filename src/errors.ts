@@ -120,6 +120,8 @@ export function formatApiError(e: ApiError): string[] {
   const details = e.body.details ?? {};
   lines.push(...libraryHints(e.body.code, details));
   if (typeof details.fix === 'string' && details.fix) lines.push(`fix: ${details.fix}`);
+  // Live keys and Live sites are made only in the browser: the refusal names the page.
+  if ((e.body.code === 'live_keys_browser_only' || e.body.code === 'test_only') && typeof details.url === 'string') lines.push(`open: ${details.url}`);
   if (typeof details.docs_url === 'string' && details.docs_url) lines.push(`docs: ${details.docs_url}`);
   if (e.body.request_id) lines.push(`request_id: ${e.body.request_id}`);
   return lines;

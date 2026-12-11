@@ -134,10 +134,10 @@ describe('account errors', () => {
   });
 
   it('403 plan_limit exits 3', async () => {
-    w.api.on('GET /usage', apiError(403, 'plan_limit', 'Event studies are part of Starter and above.'));
+    w.api.on('GET /usage', apiError(403, 'plan_limit', 'Event studies are part of Ultra.'));
     const r = await w.cli(['usage']);
     assert.equal(r.code, 3);
-    assert.match(r.stderr, /error: plan_limit: Event studies are part of Starter and above\./);
+    assert.match(r.stderr, /error: plan_limit: Event studies are part of Ultra\./);
   });
 
   it('CHARTNAUT_TOKEN is sent as the bearer key', async () => {
@@ -237,7 +237,7 @@ describe('the program itself', () => {
     const names = [...section.matchAll(/^ {2}(\S+)/gm)].map((m) => m[1]).sort();
     assert.deepEqual(names, [
       'collect', 'diff', 'docs', 'events', 'help', 'init', 'insights', 'instruments', 'library', 'login', 'logout', 'ls', 'mcp', 'new',
-      'open', 'pull', 'push', 'run', 'runs', 'upgrade', 'usage', 'validate', 'versions', 'whoami',
+      'open', 'project', 'pull', 'push', 'run', 'runs', 'upgrade', 'usage', 'validate', 'versions', 'whoami',
     ]);
     assert.equal(w.api.requests.length, 0);
 

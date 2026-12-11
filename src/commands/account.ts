@@ -27,24 +27,35 @@ export function registerAccount(program: Command, env: Env): void {
     .option('--expires <days>', 'how long the new key lasts: 7d, 30d or 90d (default 90d; the approval page can shorten it)')
     .option('--force', 'sign in again, replacing the current login')
     .option('--no-browser', 'print the link instead of opening it')
-    .action(async (opts: { token?: string; expires?: string; force?: boolean; browser?: boolean }, cmd: Command) => {
+    .option('--projects', 'also allow creating developer projects and Test keys (the apps:write permission, for chartnaut init --project)')
+    // --apps is the old name of --projects (before 0.5.0), kept working but out of help.
+    .addOption(new Option('--apps').hideHelp())
+    .action(async (opts: { token?: string; expires?: string; force?: boolean; browser?: boolean; projects?: boolean; apps?: boolean }, cmd: Command) => {
+      const projects = Boolean(opts.projects || opts.apps);
       const expiresInDays = opts.expires === undefined ? DEFAULT_EXPIRES_DAYS : parseExpires(opts.expires);
       if (opts.token !== undefined && opts.expires !== undefined) {
         throw new CliError('error: invalid_request: --expires applies to browser sign-in; a key passed with --token keeps the expiry it was created with', EXIT.USAGE);
       }
+      if (opts.token !== undefined && projects) {
+        throw new CliError(`error: invalid_request: --${opts.projects ? 'projects' : 'apps'} applies to browser sign-in; a key passed with --token keeps the permissions it was created with`, EXIT.USAGE);
+      }
+      const scopes = projects ? [APPS_SCOPE] : [];
       const saved = loadSavedToken(env.ctx);
       if (saved && !opts.force) {
         try {
           const me = (await env.client.get<any>('/me', { token: saved, retries: 0 })).data;
           const expiresAt = me?.token?.expires_at;
-          if (!expiryWarning(expiresAt)) {
+          // Asked for apps:write and the saved key lacks it: sign in again for a key that has it.
+          const missingScope = scopes.some((s) => !(me?.token?.scopes ?? []).includes(s));
+          if (!expiryWarning(expiresAt) && !missingScope) {
             updateSavedExpiry(env.ctx, saved, expiresAt);
             if (env.isJson(cmd)) return env.printJson({ already_signed_in: true, ...me });
             env.out(`Already signed in as ${me?.user ?? '?'}. Use --force to switch.`);
             return;
           }
+          if (missingScope) env.err('Signing in again to add the permission to create developer projects and Test keys.');
           // The saved key runs out within days: sign in again to renew it.
-          env.err(`Your key expires on ${expiryDate(expiresAt)}; signing in again to renew it.`);
+          else env.err(`Your key expires on ${expiryDate(expiresAt)}; signing in again to renew it.`);
         } catch (e) {
           if (!(e instanceof ApiError) || e.status !== 401) throw e;
           // The saved key no longer works (revoked or expired): sign in again.
@@ -52,7 +63,7 @@ export function registerAccount(program: Command, env: Env): void {
       }
 
       let signIn: DeviceToken | undefined;
-      const token = opts.token?.trim() || (signIn = await browserSignIn(env, opts.browser !== false, expiresInDays)).token;
+      const token = opts.token?.trim() || (signIn = await browserSignIn(env, opts.browser !== false, expiresInDays, scopes)).token;
       if (!token) throw new CliError('error: invalid_request: no token given', EXIT.USAGE);
       const me = (await env.client.get<any>('/me', { token })).data;
       if (saved && saved !== token) {
@@ -244,6 +255,9 @@ export function parseExpires(v: string): number {
 }
 
 /** POST /auth/token on approval. expires_at may be earlier than asked: the approval page can shorten it. */
+/** The opt-in scope that lets a key create developer projects and Test keys (never Live keys). Its wire name keeps "apps": it is in issued keys. */
+export const APPS_SCOPE = 'apps:write';
+
 export interface DeviceToken {
   token: string;
   name?: string;
@@ -264,9 +278,13 @@ export function keyExpiryText(t: DeviceToken, meExpiresAt?: string | null): stri
  * Browser sign-in (device authorization grant): show a code, open the approval page, poll until the
  * person approves in Chartnaut, and return the new API key.
  */
-export async function browserSignIn(env: Env, openBrowser: boolean, expiresInDays: number = DEFAULT_EXPIRES_DAYS): Promise<DeviceToken> {
+export async function browserSignIn(env: Env, openBrowser: boolean, expiresInDays: number = DEFAULT_EXPIRES_DAYS, scopes: string[] = []): Promise<DeviceToken> {
+  // Opt-in scopes (apps:write) are asked for by name; the approval page names them. A plain sign-in
+  // sends none and gets the default scopes.
+  const body: Record<string, unknown> = { client_name: os.hostname(), expires_in_days: expiresInDays };
+  if (scopes.length > 0) body.scopes = scopes;
   const start = (
-    await env.client.post<any>('/auth/device', { noAuth: true, body: { client_name: os.hostname(), expires_in_days: expiresInDays } })
+    await env.client.post<any>('/auth/device', { noAuth: true, body })
   ).data as { device_code: string; user_code: string; verification_uri: string; verification_uri_complete: string; expires_in: number; interval: number };
 
   // The link comes from the server: only a checked https Chartnaut link is handed to the OS.

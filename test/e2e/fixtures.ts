@@ -23,7 +23,7 @@ export const USAGE = {
     indicators: { used: 7, limit: null },
     definitions: { used: 12, limit: 50 },
     studies: { used: 31, limit: 1000 },
-    events: { used: 18220, limit: 50000 },
+    events: { used: 18220, limit: 150000 },
     concurrent_runs: { used: 1, limit: 3 },
   },
   history_start: '2015-02-02T00:00:00Z',

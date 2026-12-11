@@ -105,7 +105,7 @@ function printSetup(env: Env, client: McpClient | undefined, json: boolean): voi
   }
   const lines: string[] = [
     `Chartnaut MCP server: ${url}`,
-    'Needs a Starter plan or above. Sign in through the browser (OAuth), or send an API key.',
+    'Works on every plan, Free included. Sign in through the browser (OAuth), or send an API key.',
   ];
   const indent = (text: string, n: number) => text.split('\n').map((l) => ' '.repeat(n) + l);
   // Claude Code, Cursor, Codex: the order people most often ask for.

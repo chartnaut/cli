@@ -208,8 +208,8 @@ describe('a project from init to push, pull and diff', () => {
     const ls = await w.cli(['ls', '--kind', 'indicator', '-q', 'ema', '--limit', '2']);
     assert.equal(ls.code, 0, ls.stderr);
     assert.deepEqual(w.api.requests.at(-1)!.query, { kind: 'indicator', q: 'ema', limit: '2' });
-    assert.match(ls.stdout, /SLUG\s+KIND\s+VERSION\s+VISIBILITY\s+UPDATED\s+NAME/);
-    assert.match(ls.stdout, /my-ema\s+indicator\s+3\s+private\s+2026-09-25 14:02\s+My EMA/);
+    assert.match(ls.stdout, /SLUG\s+ID\s+KIND\s+VERSION\s+VISIBILITY\s+UPDATED\s+NAME/);
+    assert.match(ls.stdout, /my-ema\s+ind_412\s+indicator\s+3\s+private\s+2026-09-25 14:02\s+My EMA/);
     assert.match(ls.stdout, /more: --cursor 2/);
 
     w.api.on('GET /scripts/my-ema/versions', { json: VERSIONS });

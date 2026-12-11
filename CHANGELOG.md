@@ -2,6 +2,60 @@
 
 Notable changes to the Chartnaut CLI. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.5.3
+
+Upgrade with `chartnaut upgrade`.
+
+- `chartnaut init --project` starters use `@chartnaut/charts` 0.2: live orders in live charts, placed by
+  the person's click on the terminal's Buy and Sell. In live charts `orders.buy()` and `orders.sell()` only
+  fill in the ticket.
+- The paid plan is Ultra: the README says Ultra where it said Pro.
+
+## 0.5.2
+
+Upgrade with `chartnaut upgrade`.
+
+- `chartnaut ls` has an `id` column, and `chartnaut push` prints `id: ind_1298`: the id
+  `cn.scripts.publish({ script })` and `chart.scripts.add` take (`ind_` indicators, `flw_`
+  definitions). `--json` carries it too. Before, it was only inside `app_url`.
+- New starters open EURUSD (a market with trading hours and daily closes) instead of NAS100.
+
+## 0.5.1
+
+Upgrade with `chartnaut upgrade`.
+
+- `chartnaut init --project` starters open live charts: their frame route asks for `frame:live` and
+  opens `mode: "live"`. Before, a new starter signed in and then waited for a backtest that never
+  came.
+- The vite-express starter's server port is `PORT` in `.env.local`, and Vite follows it. A port
+  that's taken says so and how to move it.
+- The files written for coding agents (AGENTS.md, CLAUDE.md, the chartnaut-sdk skill) name the
+  `chartnaut project` commands and explain what `frameOptions` opens.
+- `init` lists `.gitignore` once.
+
+## 0.5.0
+
+Upgrade with `chartnaut upgrade`.
+
+### Developer apps are now projects
+
+A project is the Chartnaut side of what you build: its keys, sites and checklist. The app is what your users open. The folder that holds `chartnaut.json` is your project folder.
+
+- `chartnaut project list`, `project create <name>`, `project key [slug]` and `project check [slug]` replace `chartnaut app …`. They do the same things.
+- `chartnaut init --project [slug]` replaces `init --app`, and `chartnaut login --projects` replaces `login --apps`.
+- The old names still work and are left out of help, so scripts and agent guides that use them keep running.
+- Messages say "project": `Created project Acme Desk (acme-desk-k3p9).`, `you have no developer projects yet`.
+- Unchanged, because they are in your files and keys: `CHARTNAUT_APP` in `.env.local`, `app` in `chartnaut.json`, and the `apps:write` permission. Error codes such as `app_limit` are unchanged too.
+
+## 0.4.0 (2026-11-20)
+
+### Developer apps (the Terminal SDK)
+
+- `chartnaut init --app [slug]` sets up a developer app in a project: signs in with the `apps:write` permission, picks or creates the app, writes its Test key to `.env.local` (never printed) and adds `.env.local` to `.gitignore`, checks localhost is allowed, writes the app into `chartnaut.json`, a guide into `AGENTS.md` and `CLAUDE.md` and the skill `.claude/skills/chartnaut-sdk/SKILL.md`, copies a template (`--template next|vite-express`) into an empty folder, then prints the checklist.
+- `chartnaut app list`, `app create <name>`, `app key [slug]` and `app check [slug]`.
+- `chartnaut login --apps` asks for the `apps:write` permission too. The approval page names it.
+- Live keys are never made from the CLI: the server refuses, and the error names the Developers page.
+
 ## 0.3.0
 
 Upgrade with `chartnaut upgrade`.

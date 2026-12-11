@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { harness, writeFiles } from './helpers.js';
 import { readScript, writeScript } from '../src/project.js';
-import { mergeGuide } from '../src/commands/scripts.js';
+import { mergeGuide, scriptIdOf } from '../src/commands/scripts.js';
 
 const read = (p: string) => fs.readFileSync(p, 'utf8');
 const readJson = (p: string) => JSON.parse(read(p));
@@ -252,6 +252,43 @@ test('ls / versions / open', async () => {
   assert.equal(await h.run('open', 'run_7', '--browser'), 0);
   assert.deepEqual(h.execs[0], { cmd: 'open', args: ['https://terminal.chartnaut.com/morpheus/runs/run_7'] });
   assert.equal(await h.run('ls', '--kind', 'flow'), 4);
+});
+
+test('ls and push show the id cn.scripts.publish takes: the API\'s, else read from app_url', async () => {
+  const h = harness({
+    'GET /scripts': {
+      json: {
+        data: [
+          { id: 'ind_1298', slug: 'vwap', kind: 'indicator', latest_version: 1, visibility: 'private', name: 'VWAP' },
+          { slug: 'orb', kind: 'definition', latest_version: 3, visibility: 'private', name: 'ORB', app_url: 'https://terminal.chartnaut.com/morpheus/flow-builder-v2/2180' },
+          { slug: 'edge', kind: 'study', latest_version: 1, visibility: 'private', name: 'Edge', app_url: 'https://terminal.chartnaut.com/morpheus/studies/7' },
+        ],
+      },
+    },
+    'POST /scripts': { status: 201, json: { slug: 'r', kind: 'indicator', version: 1, latest_version: 1, app_url: 'https://terminal.chartnaut.com/morpheus/indicator-builder/81' } },
+  });
+  assert.equal(await h.run('ls'), 0, h.err());
+  assert.match(h.out(), /SLUG\s+ID\s+KIND/);
+  assert.match(h.out(), /vwap\s+ind_1298\s+indicator/);
+  assert.match(h.out(), /orb\s+flw_2180\s+definition/);
+  assert.match(h.out(), /edge\s+study/);
+  assert.equal(await h.run('ls', '--json'), 0, h.err());
+  const listed = JSON.parse(h.stdout.at(-1)!);
+  assert.deepEqual(listed.data.map((s: any) => s.id), ['ind_1298', 'flw_2180', undefined]);
+
+  writeFiles(h.cwd, {
+    'indicators/r/script.json': JSON.stringify({ kind: 'indicator', slug: 'r', name: 'R', entry: 'main.ts' }),
+    'indicators/r/main.ts': 'x',
+  });
+  assert.equal(await h.run('push', 'indicators/r'), 0, h.err());
+  assert.match(h.out(), /pushed r@1\nid: ind_81/);
+});
+
+test('scriptIdOf: the API id wins; app_url gives ind_ / flw_; a study has none', () => {
+  assert.equal(scriptIdOf({ id: 'flw_9', app_url: 'https://terminal.chartnaut.com/morpheus/indicator-builder/1' }), 'flw_9');
+  assert.equal(scriptIdOf({ app_url: 'https://terminal.chartnaut.com/morpheus/indicator-builder/12?tab=code' }), 'ind_12');
+  assert.equal(scriptIdOf({ app_url: 'https://terminal.chartnaut.com/morpheus/studies/7' }), undefined);
+  assert.equal(scriptIdOf(undefined), undefined);
 });
 
 test('open --browser refuses a link that is not a Chartnaut https link, but still prints it', async () => {

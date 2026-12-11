@@ -42,6 +42,12 @@ export function releaseBase(channel, env = {}) {
 }
 
 export const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+const md5 = (buf) => crypto.createHash('md5').update(buf).digest('hex');
+/** An S3 ETag as a bare MD5 (quotes off); undefined for a multipart one ("…-N"), which isn't one. */
+const etagMd5 = (etag) => {
+  const t = String(etag ?? '').replace(/"/g, '');
+  return /^[0-9a-f]{32}$/i.test(t) ? t.toLowerCase() : undefined;
+};
 
 /** The manifest text. One asset per line on purpose: install.sh reads it with grep/sed, no jq needed. */
 export function renderManifest({ version, bun, channel, assets }) {
@@ -81,7 +87,10 @@ export async function publishRelease(store, dir, channel, log = () => {}) {
   const prefix = channelPrefix(channel);
   for (const asset of Object.values(manifest.assets)) {
     const file = fileOf(asset.url);
-    await store.put(`${prefix}${manifest.version}/${file}`, fs.readFileSync(path.join(dir, file)), 'application/octet-stream', IMMUTABLE);
+    // Each binary carries its hashes as metadata, so a promote can check the stored bytes from
+    // their headers (R2's ETag is the MD5 of what it holds) instead of downloading them.
+    const body = fs.readFileSync(path.join(dir, file));
+    await store.put(`${prefix}${manifest.version}/${file}`, body, 'application/octet-stream', IMMUTABLE, { sha256: sha256(body), md5: md5(body) });
     log(`${prefix}${manifest.version}/${file}`);
   }
   await store.put(`${prefix}${manifest.version}/manifest.json`, fs.readFileSync(path.join(dir, 'manifest.json')), 'application/json', IMMUTABLE);
@@ -97,6 +106,12 @@ export async function publishRelease(store, dir, channel, log = () => {}) {
  * re-checks every binary's sha256 and size against it, copies the binaries to cli/<version>/,
  * writes a stable manifest (URLs under the stable base) to cli/<version>/manifest.json, and
  * cli/latest.json last. A stable binary already at the target key must be byte-identical.
+ *
+ * On a store that can head and copy (R2), nothing big passes through this machine: a binary is
+ * checked from its headers (the sha256 and MD5 publish recorded, and R2's ETag, the MD5 of the
+ * bytes it actually holds) and copied inside the bucket. A binary published before those hashes
+ * were recorded is downloaded once to check it, and still copied server side. (Downloading and
+ * re-uploading ~530 MB used to fill the uplink for minutes.)
  */
 export async function promoteRelease(store, version, { stableBase = DEFAULT_RELEASE_BASE, log = () => {} } = {}) {
   const from = channelPrefix('unstable');
@@ -106,24 +121,66 @@ export async function promoteRelease(store, version, { stableBase = DEFAULT_RELE
   const manifest = JSON.parse(raw.toString('utf8'));
   if (manifest.version !== version) throw new Error(`${from}${version}/manifest.json says version ${manifest.version}`);
   checkManifest(manifest, 'unstable');
+  const serverSide = typeof store.head === 'function' && typeof store.copy === 'function';
 
   const assets = {};
-  const copies = [];
+  const writes = [];
   for (const [platform, asset] of Object.entries(manifest.assets)) {
     const file = fileOf(asset.url);
-    const body = await store.get(`${from}${version}/${file}`);
-    if (!body) throw new Error(`${platform}: ${from}${version}/${file} is missing`);
-    if (sha256(body) !== asset.sha256) throw new Error(`${platform}: ${from}${version}/${file} does not match its sha256 in the unstable manifest; nothing was promoted`);
-    if (asset.size !== undefined && body.length !== asset.size) throw new Error(`${platform}: ${file} is ${body.length} bytes, the manifest says ${asset.size}`);
-    const existing = await store.get(`${to}${version}/${file}`);
-    if (existing && sha256(existing) !== asset.sha256) throw new Error(`${platform}: ${to}${version}/${file} already exists with different content; refusing to overwrite an immutable release`);
-    assets[platform] = { url: `${stableBase.replace(/\/+$/, '')}/${version}/${file}`, sha256: asset.sha256, size: body.length };
-    copies.push([`${to}${version}/${file}`, body]);
+    const src = `${from}${version}/${file}`;
+    const dst = `${to}${version}/${file}`;
+    const mismatch = () => new Error(`${platform}: ${src} does not match its sha256 in the unstable manifest; nothing was promoted`);
+    const sizeOff = (n) => new Error(`${platform}: ${file} is ${n} bytes, the manifest says ${asset.size}`);
+    const differs = () => new Error(`${platform}: ${dst} already exists with different content; refusing to overwrite an immutable release`);
+
+    if (!serverSide) {
+      const body = await store.get(src);
+      if (!body) throw new Error(`${platform}: ${src} is missing`);
+      if (sha256(body) !== asset.sha256) throw mismatch();
+      if (asset.size !== undefined && body.length !== asset.size) throw sizeOff(body.length);
+      const existing = await store.get(dst);
+      if (existing && sha256(existing) !== asset.sha256) throw differs();
+      assets[platform] = { url: `${stableBase.replace(/\/+$/, '')}/${version}/${file}`, sha256: asset.sha256, size: body.length };
+      writes.push({ key: dst, body });
+      continue;
+    }
+
+    const head = await store.head(src);
+    if (!head) throw new Error(`${platform}: ${src} is missing`);
+    const stored = etagMd5(head.etag);
+    const meta = head.meta ?? {};
+    if (meta.sha256 && meta.sha256 !== asset.sha256) throw mismatch();
+    // The bytes R2 holds are the ones publish hashed: the ETag (computed by R2) is the MD5 publish
+    // recorded from the file it checked against this manifest.
+    if (meta.md5 && stored && stored !== meta.md5) throw mismatch();
+    if (!(meta.sha256 && meta.md5 && stored)) {
+      // Published before the hashes were recorded (or a multipart ETag): check the bytes themselves.
+      const body = await store.get(src);
+      if (!body) throw new Error(`${platform}: ${src} is missing`);
+      if (sha256(body) !== asset.sha256) throw mismatch();
+    }
+    if (asset.size !== undefined && head.size !== asset.size) throw sizeOff(head.size);
+    const there = await store.head(dst);
+    if (there) {
+      const same = stored && etagMd5(there.etag) === stored;
+      if (!same) {
+        const existing = await store.get(dst);
+        if (!existing || sha256(existing) !== asset.sha256) throw differs();
+      }
+    }
+    assets[platform] = { url: `${stableBase.replace(/\/+$/, '')}/${version}/${file}`, sha256: asset.sha256, size: head.size };
+    writes.push({ key: dst, from: src, size: head.size });
   }
   // Every check passed before the first write.
-  for (const [key, body] of copies) {
-    await store.put(key, body, 'application/octet-stream', IMMUTABLE);
-    log(key);
+  for (const w of writes) {
+    if (w.from) {
+      await store.copy(w.from, w.key);
+      const got = await store.head(w.key);
+      if (!got || got.size !== w.size) throw new Error(`${w.key}: the copy is ${got?.size ?? 'missing'}, expected ${w.size} bytes; latest.json was not moved`);
+    } else {
+      await store.put(w.key, w.body, 'application/octet-stream', IMMUTABLE);
+    }
+    log(w.key);
   }
   const stable = renderManifest({ version, bun: manifest.bun, channel: 'stable', assets });
   checkManifest(JSON.parse(stable), 'stable');
@@ -139,7 +196,7 @@ export async function r2Store(env = process.env) {
   for (const name of ['R2_ENDPOINT', 'R2_BUCKET', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY']) {
     if (!env[name]) throw new Error(`${name} is not set`);
   }
-  const { GetObjectCommand, PutObjectCommand, S3Client } = await import('@aws-sdk/client-s3');
+  const { CopyObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } = await import('@aws-sdk/client-s3');
   const client = new S3Client({
     region: 'auto',
     endpoint: env.R2_ENDPOINT,
@@ -155,8 +212,23 @@ export async function r2Store(env = process.env) {
         throw e;
       }
     },
-    async put(key, body, contentType, cacheControl) {
-      await client.send(new PutObjectCommand({ Bucket: env.R2_BUCKET, Key: key, Body: body, ContentType: contentType, CacheControl: cacheControl }));
+    async put(key, body, contentType, cacheControl, meta) {
+      await client.send(new PutObjectCommand({ Bucket: env.R2_BUCKET, Key: key, Body: body, ContentType: contentType, CacheControl: cacheControl, ...(meta ? { Metadata: meta } : {}) }));
+    },
+    /** Size, ETag and metadata, without the body; undefined when there's no such object. */
+    async head(key) {
+      try {
+        const r = await client.send(new HeadObjectCommand({ Bucket: env.R2_BUCKET, Key: key }));
+        return { size: r.ContentLength, etag: r.ETag, meta: r.Metadata ?? {} };
+      } catch (e) {
+        if (e?.name === 'NotFound' || e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404) return undefined;
+        throw e;
+      }
+    },
+    /** A copy inside the bucket (nothing downloaded or uploaded); type, cache and metadata come along. */
+    async copy(fromKey, toKey) {
+      const source = `${env.R2_BUCKET}/${fromKey.split('/').map(encodeURIComponent).join('/')}`;
+      await client.send(new CopyObjectCommand({ Bucket: env.R2_BUCKET, Key: toKey, CopySource: source, MetadataDirective: 'COPY' }));
     },
   };
 }

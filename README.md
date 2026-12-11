@@ -8,7 +8,7 @@ Your scripts live as files in your own folder. The CLI sends them to Chartnaut, 
 
 [Chartnaut](https://chartnaut.com) is a trading terminal you can build into whatever you need: Charts, a trade journal, playbooks, backtesting, Historical Intelligence and an Agent that builds indicators, definitions, studies and apps with you. The app is at [terminal.chartnaut.com](https://terminal.chartnaut.com) and the docs are at [docs.chartnaut.com](https://docs.chartnaut.com/). [What Chartnaut is](https://docs.chartnaut.com/start/what-chartnaut-is/) and [How the pieces fit](https://docs.chartnaut.com/start/how-the-pieces-fit/) explain the rest.
 
-The CLI and the [API](https://docs.chartnaut.com/cli/api-overview/) need a Starter, Pro or Ultra plan. On Free, every command that reaches Chartnaut stops with `plan_limit` and exit code 3. [Plans](https://docs.chartnaut.com/start/plans/)
+The CLI and the [API](https://docs.chartnaut.com/cli/api-overview/) work on every plan, Free included. Ultra raises the limits. [Plans](https://docs.chartnaut.com/start/plans/)
 
 ## Contents
 
@@ -136,7 +136,7 @@ A copy run from source works like the installed one, except that `chartnaut upgr
 
 The CLI is built to be driven by Claude Code, Codex and other coding agents. Start with [AGENTS.md](AGENTS.md), and [Working with Claude Code and Codex](https://docs.chartnaut.com/cli/claude-code-and-codex/) on the docs site.
 
-- `chartnaut init` writes a guide into `CLAUDE.md` and `AGENTS.md` in your project, between `chartnaut:begin` and `chartnaut:end` markers, without touching anything else in those files.
+- `chartnaut init` writes a guide into `CLAUDE.md` and `AGENTS.md` in your project folder, between `chartnaut:begin` and `chartnaut:end` markers, without touching anything else in those files.
 - The loop: `chartnaut docs <topic>` → `chartnaut new` → `chartnaut validate` → `chartnaut run <path> --last 30d` → read the summary → widen with `--last 90d --on BTC,ETH` → `chartnaut push -m "…"`.
 - Every command exits with a [fixed code from 0 to 5](#exit-codes). Branch on it, not on the text.
 - Every command takes `--json` and prints the raw API response on stdout. Errors go to stderr; with `--json` the error body is also printed on stdout.
@@ -151,7 +151,7 @@ Chartnaut also runs a remote MCP server, so an assistant can use your Chartnaut 
 https://api.chartnaut.com/v1/mcp
 ```
 
-Claude, ChatGPT and Cursor connect with that URL and sign you in to Chartnaut through your browser (OAuth), so no API key is needed. A client that cannot sign in that way can send an API key as `Authorization: Bearer <key>` instead. The MCP server needs a Starter plan or above, like the CLI.
+Claude, ChatGPT and Cursor connect with that URL and sign you in to Chartnaut through your browser (OAuth), so no API key is needed. A client that cannot sign in that way can send an API key as `Authorization: Bearer <key>` instead. The MCP server works on every plan, Free included, like the CLI.
 
 `chartnaut mcp install` prints the setup for Claude Code, Cursor and Codex, and `chartnaut mcp install <client> --write` applies it. It makes no network calls. See [MCP install](#mcp-install) for the details.
 
@@ -174,7 +174,9 @@ A saved study can also be attached to a chart as a [Forward Insight](https://doc
 
 Scripts run on Chartnaut's servers. You get back what the script produced, never raw candles. Read the summary to judge a change.
 
-### Project layout
+### Project folder layout
+
+A project folder is any folder with a `chartnaut.json`. `chartnaut init` makes one.
 
 ```
 chartnaut.json                  defaults for run and collect
@@ -265,11 +267,27 @@ Pass exactly one of `--last`, `--bars` or `--from`.
 
 | Command | Does | Main flags |
 |---|---|---|
-| `chartnaut login` | Signs in through your browser and saves a key named *CLI on* your computer's name. Prints when the key expires | `--expires 7d\|30d\|90d` how long the key lasts (default `90d`); `--token <token>` saves an existing key (CI); `--force` signs in again and revokes the old key; `--no-browser` prints the link instead of opening it |
+| `chartnaut login` | Signs in through your browser and saves a key named *CLI on* your computer's name. Prints when the key expires | `--expires 7d\|30d\|90d` how long the key lasts (default `90d`); `--token <token>` saves an existing key (CI); `--force` signs in again and revokes the old key; `--no-browser` prints the link instead of opening it; `--projects` also asks for the `apps:write` permission, to create developer projects |
 | `chartnaut logout` | Revokes this computer's key and deletes the saved copy | |
 | `chartnaut whoami` | Prints user, plan, key name and expiry (`expires 2027-01-09` or `never expires`), scopes and the API address | |
 
-### Project and scripts
+### Developer projects
+
+[Terminal SDK: getting started](https://docs.chartnaut.com/sdk/getting-started/)
+
+A project is the Chartnaut side of what you build with the Terminal SDK: its keys, sites and setup checklist. The app is what your users open. `chartnaut init --project` links your project folder to one.
+
+| Command | Does | Main flags |
+|---|---|---|
+| `chartnaut init --project [slug]` | Links this folder to a developer project: picks or creates it, writes its Test key to `.env.local` (never printed), the agent guide and the SDK skill, a template in an empty folder, then the checklist. Signs in again for the `apps:write` permission when the login lacks it | `--name`, `--template next\|vite-express\|none`, `--port`, `--no-browser`, `--no-check` |
+| `chartnaut project list` | Your developer projects | |
+| `chartnaut project create <name>` | A new project; its Test key goes into `.env.local` | |
+| `chartnaut project key [slug]` | A new Test key into `.env.local`. Live keys are made on the Developers page only | |
+| `chartnaut project check [slug]` | The setup checklist: Test key, first frame, account linked, what Live needs | |
+
+Projects were called apps before 0.5.0. `chartnaut app …`, `init --app` and `login --apps` still work. `.env.local` keeps the project's slug in `CHARTNAUT_APP` and `chartnaut.json` keeps it in `app`, as before.
+
+### Project folder and scripts
 
 [Your first run](https://docs.chartnaut.com/cli/your-first-run/), [Saving and versions](https://docs.chartnaut.com/cli/saving-and-versions/)
 
@@ -480,14 +498,14 @@ With several instruments, the CLI exits with the highest code among them. Every 
 | File | Holds |
 |---|---|
 | `~/.config/chartnaut/credentials.json` | The key `chartnaut login` saved, with the time it was saved and when the key expires (for the warning). The folder is created `0700` and the file `0600`, readable only by you. On Windows it is under `%USERPROFILE%\.config\chartnaut` |
-| `chartnaut.json` | Project defaults, in your project folder |
+| `chartnaut.json` | Defaults for this project folder, and `app`, the developer project it is linked to |
 | `<kind-plural>/<slug>/script.json` | One script's kind, slug, name, entry file and base version |
 
 `chartnaut logout` deletes the credentials file.
 
 ## Plans and limits
 
-The CLI and the API are on Starter, Pro and Ultra. Every limit is per account and shared by all your keys, and runs from the CLI take from the same [runs at once](https://docs.chartnaut.com/account/runs-at-once/) as the app and the Agent.
+The CLI and the API are on Free and Ultra. Every limit is per account and shared by all your keys, and runs from the CLI take from the same [runs at once](https://docs.chartnaut.com/account/runs-at-once/) as the app and the Agent.
 
 - [Plans](https://docs.chartnaut.com/start/plans/) and [Plans and limits](https://docs.chartnaut.com/account/plans-and-limits/): what each plan includes
 - [API limits](https://docs.chartnaut.com/account/api-limits/): requests a minute, heavy calls and long polls per plan
@@ -516,7 +534,7 @@ Report a vulnerability as described in [SECURITY.md](SECURITY.md).
 | `warning: your Chartnaut key expires on …` | The key runs out within 7 days | Run `chartnaut login` to get a new one |
 | `not_in_library`, exit 4 | Another author's script is not in your library | Run the `chartnaut library add …` line it prints |
 | `not_shared`, exit 4 | The script uses scripts that are not shared with you | It cannot be added. Ask the author, or use another script |
-| `plan_limit` on every command | The account is on Free | Upgrade to Starter or above. The same key works again |
+| `plan_limit`, exit 3 | The call needs Ultra (Options Levels, alerts) or a plan limit is reached | Upgrade to Ultra, or free up room. The same key works again |
 | `forbidden_scope` | The key lacks a scope the call needs | Use a key with that scope. [API keys](https://docs.chartnaut.com/cli/api-keys/) |
 | `path:line: error: …` and `invalid: <slug>` | The script does not lint or resolve | Fix each `error` line. [Lint and error codes](https://docs.chartnaut.com/scripting/lint-and-error-codes/) |
 | `version_conflict` on push | A newer version was saved in the app or elsewhere | `chartnaut diff`, then `pull` and re-apply, or `push --force` |

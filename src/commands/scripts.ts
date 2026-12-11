@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { initProject } from './apps.js';
 import { Command, Option } from 'commander';
 import type { Env } from '../env.js';
 import { encodeRef } from '../client.js';
@@ -51,11 +52,29 @@ function interfaceLines(i: any): string[] {
 export function registerScripts(program: Command, env: Env): void {
   program
     .command('init')
-    .description('set up a Chartnaut project here: chartnaut.json, script folders and the agent guide in CLAUDE.md + AGENTS.md. Additive: never removes or overwrites what you wrote')
+    .description('set up a Chartnaut project folder here: chartnaut.json, script folders and the agent guide in CLAUDE.md + AGENTS.md. Additive: never removes or overwrites what you wrote')
     .option('--instrument <symbol>', 'default instrument', INIT_DEFAULTS.instrument)
     .option('--tf <timeframe>', 'default timeframe', INIT_DEFAULTS.timeframe)
     .option('--window <span>', 'default window', INIT_DEFAULTS.window)
-    .action(async (opts: { instrument: string; tf: string; window: string }, cmd: Command) => {
+    .option('--project [slug]', 'link this folder to a developer project instead (the Chartnaut terminal on your own site): sign in, pick or create the project, write its Test key to .env.local, the agent guide and the SDK skill')
+    // --app is the old name of --project (before 0.5.0), kept working but out of help.
+    .addOption(new Option('--app [slug]').hideHelp())
+    .option('--name <name>', 'with --project: create a new project with this name')
+    .option('--template <name>', 'with --project: next, vite-express or none (default: next in an empty folder, none otherwise)')
+    .option('--port <port>', 'with --project: your dev server port (default 3000 for next, 5173 for vite-express)')
+    .option('--no-browser', 'with --project: print the sign-in link instead of opening it')
+    .option('--no-check', 'with --project: skip chartnaut project check at the end')
+    .action(async (opts: { instrument: string; tf: string; window: string; project?: string | boolean; app?: string | boolean; name?: string; template?: string; port?: string; browser?: boolean; check?: boolean }, cmd: Command) => {
+      if (opts.project !== undefined && opts.app !== undefined) {
+        throw new CliError('error: invalid_request: --app is the old name of --project; pass one of them', EXIT.USAGE);
+      }
+      const linkTo = opts.project ?? opts.app;
+      if (linkTo !== undefined) {
+        return initProject(env, typeof linkTo === 'string' ? linkTo : undefined, opts, cmd);
+      }
+      for (const flag of ['name', 'template', 'port']) {
+        if (cmd.getOptionValueSource(flag) === 'cli') throw new CliError(`error: invalid_request: --${flag} goes with --project`, EXIT.USAGE);
+      }
       const root = env.ctx.cwd;
       let topics: DocTopic[] | undefined;
       try {
@@ -214,8 +233,10 @@ export function registerScripts(program: Command, env: Env): void {
       const version = script.version ?? script.latest_version;
       const meta: ScriptMeta = { ...s.meta, version };
       writeScriptMeta(s.dir, meta);
-      if (env.isJson(cmd)) return env.printJson(script);
+      if (env.isJson(cmd)) return env.printJson(withScriptId(script));
       env.out(`pushed ${slug}@${version}`);
+      const id = scriptIdOf(script);
+      if (id) env.out(`id: ${id}  (for cn.scripts.publish and chart.scripts.add)`);
       if (script.app_url) env.out(`app: ${script.app_url}`);
     });
 
@@ -282,9 +303,9 @@ export function registerScripts(program: Command, env: Env): void {
     .option('--cursor <cursor>', 'page cursor')
     .action(async (opts: { kind?: string; query?: string; limit?: string; cursor?: string }, cmd: Command) => {
       const res = await env.client.get<any>('/scripts', { query: { kind: opts.kind, q: opts.query, limit: opts.limit, cursor: opts.cursor } });
-      if (env.isJson(cmd)) return env.printJson(res.data);
-      const rows = (res.data?.data ?? []).map((s: any) => [s.slug, s.kind, s.latest_version, s.visibility, shortTime(s.updated_at), s.name]);
-      env.out(rows.length ? table(['slug', 'kind', 'version', 'visibility', 'updated', 'name'], rows) : 'no scripts');
+      if (env.isJson(cmd)) return env.printJson(res.data ? { ...res.data, data: (res.data.data ?? []).map(withScriptId) } : res.data);
+      const rows = (res.data?.data ?? []).map((s: any) => [s.slug, scriptIdOf(s) ?? '', s.kind, s.latest_version, s.visibility, shortTime(s.updated_at), s.name]);
+      env.out(rows.length ? table(['slug', 'id', 'kind', 'version', 'visibility', 'updated', 'name'], rows) : 'no scripts');
       if (res.data?.next_cursor) env.out(`more: --cursor ${res.data.next_cursor}`);
     });
 
@@ -356,4 +377,26 @@ export function mergeGuide(file: string, guide: string): string {
   const sep = current.length === 0 ? '' : current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
   fs.writeFileSync(file, current + sep + block);
   return 'added the Chartnaut section at the end (your content is untouched)';
+}
+
+/**
+ * A script's id for the Terminal SDK (`cn.scripts.publish({ script })`, `chart.scripts.add`):
+ * `ind_<n>` for an indicator, `flw_<n>` for a definition, none for a study. The API's `id` when it
+ * sends one; else read from `app_url`, which carries the same number (servers before the field).
+ */
+export function scriptIdOf(script: { id?: unknown; app_url?: unknown } | null | undefined): string | undefined {
+  if (!script) return undefined;
+  if (typeof script.id === 'string' && script.id) return script.id;
+  const url = typeof script.app_url === 'string' ? script.app_url : '';
+  const ind = /\/indicator-builder\/(\d+)(?:[/?#]|$)/.exec(url);
+  if (ind) return `ind_${ind[1]}`;
+  const flw = /\/flow-builder-v2\/(\d+)(?:[/?#]|$)/.exec(url);
+  if (flw) return `flw_${flw[1]}`;
+  return undefined;
+}
+
+/** The script with its `id` filled in (see scriptIdOf), for --json output. */
+function withScriptId<T extends Record<string, unknown>>(script: T): T {
+  const id = scriptIdOf(script);
+  return id && script.id !== id ? { id, ...script } : script;
 }

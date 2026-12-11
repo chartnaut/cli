@@ -19,7 +19,7 @@ Read the run summary, not the code, to judge a change.
 ### Before you start
 
 - Check sign-in with `chartnaut whoami`. Exit 3 means not signed in, a missing scope or a Free plan: stop and tell the user. Do not try to sign in for them.
-- In a project folder, run `chartnaut init` once. It writes `chartnaut.json` and the same guide into `CLAUDE.md` and `AGENTS.md`, inside `chartnaut:begin` / `chartnaut:end` markers. That project guide is the authority for the loop; this section summarises it.
+- In a project folder, run `chartnaut init` once. It writes `chartnaut.json` and the same guide into `CLAUDE.md` and `AGENTS.md`, inside `chartnaut:begin` / `chartnaut:end` markers. That guide is the authority for the loop; this section summarises it.
 - Examples use `BTC` and `ETH`. `chartnaut instruments <q>` finds other symbols.
 
 ### The loop
@@ -65,6 +65,7 @@ With several instruments the exit code is the highest among them. The CLI has al
 - Another author's script (`author/slug`) runs only once it is in the user's library. `chartnaut library needs <ref>` lists what adding it would also add; show the user and run `chartnaut library add <ref> --yes` only after they agree. A run refused with `not_in_library` prints the exact `library add` command; `not_shared` means it cannot be added.
 - A stderr line `warning: your Chartnaut key expires on …` means the key runs out within 7 days. Tell the user; do not sign in for them.
 - Start on short windows. Every run uses the account's shared runs at once and compute.
+- Developer projects (the Chartnaut terminal on the user's own site): `chartnaut init --project` writes the project's Test key into `.env.local` and never prints it. Never print, log or commit `.env.local`. `chartnaut project check` says what is left to do. A project is the Chartnaut side; the project folder is the local folder with `chartnaut.json`. `chartnaut app …` and `init --app` are old names that still work. Live keys are made by the user on the Developers page; do not look for another way.
 - `chartnaut mcp install [claude|codex|cursor]` prints how to connect Claude Code, Cursor or Codex to Chartnaut's MCP server. Do not add `--write` without the user's agreement: for `claude` and `cursor` it writes their API key into that client's config.
 
 ### Where the docs live
@@ -95,12 +96,13 @@ Node 20 or later. `npm run build:binaries` also needs Bun and is for releases on
 ### Layout
 
 - `src/cli.ts` builds the commander program and maps errors to exit codes.
-- `src/commands/*.ts` hold the commands: `account.ts` (login, logout, whoami, usage, library search and show, instruments, docs), `library.ts` (library add, remove, needs), `scripts.ts` (init, new, validate, push, pull, diff, ls, versions, open), `run.ts` (run, runs), `events.ts` (events, collect), `mcp.ts` (mcp install), `upgrade.ts`.
+- `src/commands/*.ts` hold the commands: `account.ts` (login, logout, whoami, usage, library search and show, instruments, docs), `library.ts` (library add, remove, needs), `scripts.ts` (init, new, validate, push, pull, diff, ls, versions, open), `apps.ts` (init --project, project list, create, key, check, and the hidden old names `app …` and `init --app`), `run.ts` (run, runs), `events.ts` (events, collect), `mcp.ts` (mcp install), `upgrade.ts`.
 - `src/client.ts` is the only HTTP code: auth header, retries, `Retry-After`, `Idempotency-Key`.
 - `src/context.ts` defines `Ctx`, everything that touches the outside world. Commands never reach `process`, the network or the home folder directly; tests pass a fake `Ctx`.
 - `src/errors.ts` holds `EXIT`, the error-code to exit-code map, and the hints printed under an API error (`not_in_library` → the `library add` command).
 - `src/config.ts` holds the credentials file, including the cached key expiry behind the warning every command prints.
-- `src/guide.ts` is the text `chartnaut init` writes into user projects.
+- `src/guide.ts` is the text `chartnaut init` writes into user project folders.
+- `src/app/*.generated.ts` are copies of `packages/create-chartnaut-app` (the shared scaffold and the app templates). Do not edit them: change the originals and run `node scripts/bundle-templates.mjs --cli` there. `test/apps.test.ts` fails when they drift.
 - `test/helpers.ts` provides `harness(routes)`: a fake `Ctx` with a routed fake fetch, temp cwd and home.
 
 ### Conventions
